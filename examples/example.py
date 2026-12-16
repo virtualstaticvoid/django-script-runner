@@ -1,7 +1,7 @@
 #
-# execute using the Django `runscript` management command
+# execute using the Django `execscript` management command
 #
-# > python manage.py runscript <script.py>
+# > python manage.py execscript <script.py>
 #
 
 import argparse
