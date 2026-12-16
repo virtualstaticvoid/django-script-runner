@@ -1,8 +1,9 @@
 import argparse
 import os
+import runpy
 import sys
-import traceback
-from typing import List
+import tokenize
+from contextlib import contextmanager
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -16,6 +17,29 @@ def _validate_file_exists(path):
             f"The file '{path}' does not exist or is not a valid file."
         )
     return abs_path
+
+
+def _has_entrypoint(script):
+    # rudimentary check; syntax and encoding errors are left for Python to
+    # report when the script is executed
+    try:
+        with tokenize.open(script) as f:
+            return ENTRYPOINT in f.read()
+    except (SyntaxError, UnicodeDecodeError):
+        return True
+
+
+@contextmanager
+def _script_environment(script, script_args):
+    """Mimic the `sys.argv` and `sys.path` of running `python script.py`."""
+    argv, path = sys.argv, sys.path[:]
+    sys.argv = [script, *script_args]
+    sys.path.insert(0, os.path.dirname(script))
+    try:
+        yield
+    finally:
+        sys.argv = argv
+        sys.path[:] = path
 
 
 class Command(BaseCommand):
@@ -34,41 +58,23 @@ class Command(BaseCommand):
             help="Arguments to pass to the script.",
         )
 
-    def handle(self, *args, script: str, script_args: List[str], **options):
-        try:
-            with open(script, "r") as f:
-                code = f.read()
-
-            # rudimentary entrypoint check
-            if ENTRYPOINT not in code:
-                self.stderr.write(
-                    self.style.ERROR(
-                        f"The '{script}' script doesn't provide the '{ENTRYPOINT}' entrypoint."
-                    )
-                )
-                sys.exit(1)
-
-            # https://docs.python.org/3.12/library/functions.html#compile
-            compiled = compile(code, script, "exec")
-
-            exec_globals = {
-                "__file__": script,
-                "__name__": ENTRYPOINT,
-                "__script_args__": script_args,
-            }
-
-            # https://docs.python.org/3.12/library/functions.html#exec
-            exec(compiled, exec_globals)
-
-        except SyntaxError as e:
+    def handle(self, *args, script, script_args, verbosity=1, **options):
+        if not _has_entrypoint(script):
             raise CommandError(
-                f"Syntax error in '{script}' at line {e.lineno}: {e.msg}"
+                f"The '{script}' script doesn't provide the '{ENTRYPOINT}' entrypoint."
             )
 
-        except Exception as e:
-            tb = traceback.format_exc()
-            raise CommandError(f"Error while executing '{script}': {e}\n{tb}")
+        # exceptions, including SystemExit, deliberately propagate so that
+        # tracebacks and exit codes are the same as for any other Python script
+        with _script_environment(script, script_args):
+            runpy.run_path(
+                script,
+                init_globals={"__script_args__": list(script_args)},
+                run_name=ENTRYPOINT,
+            )
 
-        self.stdout.write(
-            self.style.SUCCESS(f"Executed '{script}' script successfully.")
-        )
+        # use stderr, so that the output of the script can be piped
+        if verbosity > 0:
+            self.stderr.write(
+                f"Executed '{script}' script successfully.", self.style.SUCCESS
+            )
