@@ -1,26 +1,22 @@
 #
 # execute using the Django `execscript` management command
 #
-# > python manage.py execscript <script.py>
+# > python manage.py execscript examples/example.py --app auth
 #
 
 import argparse
-import logging
-from typing import List, TYPE_CHECKING
 
-logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    __script_args__: List[str] = []
+from django.apps import apps
 
 
 def example():
-    logger.info("Running example")
-    logger.info(f"CLI arguments: {__script_args__}")
+    parser = argparse.ArgumentParser(description="Lists the models of the project.")
+    parser.add_argument("--app", help="Only list the models of this app.")
+    options = parser.parse_args()
 
-    # TODO: write code to do whatever needs to be done...
-
-    return None
+    for model in apps.get_models():
+        if options.app in (None, model._meta.app_label):
+            print(model._meta.label)
 
 
 # check for entrypoint
